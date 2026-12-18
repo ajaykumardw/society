@@ -237,6 +237,7 @@ const VerticalMenu = ({ dictionary, scrollMenu }) => {
                 {permissArray && permissArray?.['hasApartmentPermission'] && (
                   <MenuItem href={`/${locale}/apps/apartment`}>Apartments</MenuItem>
                 )}
+                <MenuItem href={`/${locale}/apps/apartment-assign-log`}>Apartment Log</MenuItem>
               </SubMenu>
             )}
           {permissArray?.isSuperAdmin && (
@@ -247,6 +248,11 @@ const VerticalMenu = ({ dictionary, scrollMenu }) => {
           {permissArray?.isCompany && permissArray?.['hasUserPermission'] && (
             <SubMenu label={'Users'} icon={<i className='tabler-user' />}>
               <MenuItem href={`/${locale}/apps/user/list`}>{'View Users'}</MenuItem>
+            </SubMenu>
+          )}
+          {permissArray?.isCompany &&  (
+            <SubMenu label={'Members Management'} icon={<i className='tabler-user' />}>
+              <MenuItem href={`/${locale}/apps/member-management`}>{'View Members'}</MenuItem>
             </SubMenu>
           )}
           {permissArray?.isCompany && permissArray?.hasBillingPermission && (
@@ -321,7 +327,6 @@ const VerticalMenu = ({ dictionary, scrollMenu }) => {
           )}
           {permissArray?.isCompany && (
             <SubMenu label={'Settings'} icon={<i className='tabler-settings' />}>
-              <MenuItem href={`/${locale}/apps/settings/property-type-setting`}>{'Property Types'}</MenuItem>
               <MenuItem href={`/${locale}/apps/settings/maintenance-setting`}>{'Maintenances'}</MenuItem>
               <MenuItem href={`/${locale}/apps/settings/sla-setting`}>{'SLA config'}</MenuItem>
               <MenuItem href={`/${locale}/apps/settings/ticket-type-setting`}>{'Ticket Types'}</MenuItem>

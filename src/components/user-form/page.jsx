@@ -58,6 +58,8 @@ import SkeletonFormComponent from '../skeleton/form/page'
 import CustomTextField from '@core/components/mui/TextField'
 import PermissionGuard from '@/hocs/PermissionClientGuard'
 
+const ASSIGN_TYPES = ['alloted', 'registered']
+
 const UserFormLayout = () => {
 
   const URL = process.env.NEXT_PUBLIC_API_URL
@@ -77,6 +79,8 @@ const UserFormLayout = () => {
   const [selectFloor, setSelectFloor] = useState();
   const [selectedFloor, setSelectedFloor] = useState();
   const [selectedApartment, setSelectedApartment] = useState();
+  const [apartmentLabels, setApartmentLabels] = useState({});
+  const [lockedApartmentIds, setLockedApartmentIds] = useState([]); // apartments saved as 'registered'
   const [userRoles, setUserRoles] = useState([]);
   const [isOfficeBearer, setIsOfficeBearer] = useState(false);
   const [isFlatOwner, setIsFlatOwner] = useState(false);
@@ -223,7 +227,7 @@ const UserFormLayout = () => {
       [minLength(1, 'At least one camera is required')]
     ),
 
-    //  Fixed apartment_data schema (uses floor_id instead of flat_id)
+    // apartment_data now includes assign_type (alloted / registered)
     apartment_data: isFlatOwner
       ? array(
         object({
@@ -241,6 +245,10 @@ const UserFormLayout = () => {
             string(),
             minLength(1, 'Apartment Id is required'),
             maxLength(255, 'Apartment Id can be a maximum of 255 characters')
+          ),
+          assign_type: pipe(
+            string(),
+            custom((v) => ASSIGN_TYPES.includes(v), 'Assign type is required')
           )
         }),
         [minLength(1, 'At least one Apartment is required')]
@@ -249,7 +257,8 @@ const UserFormLayout = () => {
         object({
           tower_id: pipe(string(), maxLength(255, 'Tower Id can be a maximum of 255 characters')),
           floor_id: pipe(string(), maxLength(255, 'Floor Id can be a maximum of 255 characters')),
-          apartment_id: pipe(string(), maxLength(255, 'Apartment Id can be a maximum of 255 characters'))
+          apartment_id: pipe(string(), maxLength(255, 'Apartment Id can be a maximum of 255 characters')),
+          assign_type: optional(string())
         })
       )
   });
@@ -270,8 +279,6 @@ const UserFormLayout = () => {
     branch_id: "",
     user_type: "",
     address: '',
-    no_of_pets: "",
-    no_of_members: '',
     vehicle_data: [
       { vehicle_number: "", vehicle_name: "" }
     ],
@@ -279,7 +286,7 @@ const UserFormLayout = () => {
       { title: '', ip: '' }
     ],
     apartment_data: [
-      { tower_id: "", floor_id: "", apartment_id: "" }
+      { tower_id: "", floor_id: "", apartment_id: "", assign_type: "" }
     ],
     pincode: '',
     dob: '',
@@ -332,7 +339,7 @@ const UserFormLayout = () => {
       licence_no: '',
       roles: [],
       apartment_data: [
-        { tower_id: "", floor_id: "", apartment_id: "" }
+        { tower_id: "", floor_id: "", apartment_id: "", assign_type: "" }
       ],
       no_of_pets: "",
       no_of_members: '',
@@ -371,27 +378,14 @@ const UserFormLayout = () => {
 
   const watchApartmentData = watch("apartment_data"); // get per-row values
 
+  // Only toggles which sections are visible. It must NOT clear form values here:
+  // on the edit page this effect fires before/while reset() runs and would wipe
+  // tower/floor/apartment. Cleanup of hidden sections happens in onSubmit instead.
   useEffect(() => {
-    if (userRoles && userRoles.length > 0) {
-      const is_office_bearer = userRoles.some(item => item == "68c01730556298d2b76244ac")
-      const is_flat_owner = userRoles.some(item => item == "68bfdb861814836bc3393bdc")
+    const roleIds = Array.isArray(userRoles) ? userRoles : []
 
-      if (!is_office_bearer) {
-        setValue('user_type', '')
-      }
-
-      if (!is_flat_owner) {
-        setValue('apartment_data', [])
-      }
-
-      setIsOfficeBearer(is_office_bearer)
-      setIsFlatOwner(is_flat_owner)
-    } else {
-      setValue('user_type', '')
-      setValue('user_type', '')
-      setIsOfficeBearer(false)
-      setIsFlatOwner(false)
-    }
+    setIsOfficeBearer(roleIds.some(item => item == "68c01730556298d2b76244ac"))
+    setIsFlatOwner(roleIds.some(item => item == "68bfdb861814836bc3393bdc"))
   }, [userRoles])
 
   const checkEmailCompany = async (email, id) => {
@@ -519,10 +513,35 @@ const UserFormLayout = () => {
       vehicle_data: Array.isArray(editData.vehicle_data) ? editData.vehicle_data : [],
       floor_id: editData.floor_id ?? '',
       apartment_id: editData.apartment_id ?? '',
-      apartment_data: Array.isArray(editData.apartment_data) ? editData.apartment_data : [],
+
+      // keep assign_type when loading saved rows
+      apartment_data: Array.isArray(editData.apartment_data)
+        ? editData.apartment_data.map((a) => ({
+          tower_id: a.tower_id?._id ?? a.tower_id ?? '',
+          floor_id: a.floor_id?._id ?? a.floor_id ?? '',
+          apartment_id: a.apartment_id?._id ?? a.apartment_id ?? '',
+          assign_type: a.assign_type ?? ''
+        }))
+        : [],
       cameras: Array.isArray(editData.cameras) ? editData.cameras : [],
       dob: editData.dob ? new Date(editData.dob).toISOString().split('T')[0] : '',
     });
+
+    // registered apartments cannot be changed back to alloted
+    setLockedApartmentIds(
+      (Array.isArray(editData.apartment_data) ? editData.apartment_data : [])
+        .filter((a) => a.assign_type === 'registered' && a.apartment_id)
+        .map((a) => String(a.apartment_id?._id ?? a.apartment_id))
+    );
+
+    // labels of saved apartments (used if an apartment is missing from the dropdown list)
+    setApartmentLabels(
+      Object.fromEntries(
+        (Array.isArray(editData.apartment_data) ? editData.apartment_data : [])
+          .filter((a) => a.apartment_id)
+          .map((a) => [String(a.apartment_id?._id ?? a.apartment_id), a.apartment_no ?? ''])
+      )
+    );
 
     // Safe image assignment
     if (editData.photo) {
@@ -590,7 +609,7 @@ const UserFormLayout = () => {
         formData.append("photo", values.photo);
       }
 
-      //  Append apartment_data correctly
+      //  Append apartment_data (including assign_type)
       if (Array.isArray(values.apartment_data)) {
         values.apartment_data.forEach((apart, index) => {
           if (apart.tower_id)
@@ -599,6 +618,8 @@ const UserFormLayout = () => {
             formData.append(`apartment_data[${index}][floor_id]`, apart.floor_id);
           if (apart.apartment_id)
             formData.append(`apartment_data[${index}][apartment_id]`, apart.apartment_id);
+          if (apart.assign_type)
+            formData.append(`apartment_data[${index}][assign_type]`, apart.assign_type);
         });
       }
 
@@ -723,12 +744,26 @@ const UserFormLayout = () => {
       }
     });
 
+    // every apartment row that has an apartment must also have an assign type
+    (data.apartment_data || []).forEach((row, index) => {
+      if (row.apartment_id && !ASSIGN_TYPES.includes(row.assign_type)) {
+        setError(`apartment_data.${index}.assign_type`, {
+          type: "manual",
+          message: "Assign type is required"
+        });
+
+        hasError = true;
+      }
+    });
+
     if (hasError) return;
 
     //  replace with cleaned data
     newUser.vehicle_data = filteredVehicles;
 
-    console.log("Final cleaned user:", newUser);
+    // hidden sections: clear them here (not in a useEffect)
+    if (!isOfficeBearer) newUser.user_type = '';
+    if (!isFlatOwner) newUser.apartment_data = [];
 
     submitFormData(newUser);
   };
@@ -786,7 +821,7 @@ const UserFormLayout = () => {
     if (selectTower && createData) {
 
       const select_floor = createData?.floor?.filter(
-        (item) => item.tower_id._id === selectTower
+        (item) => String(item.tower_id?._id ?? item.tower_id) === String(selectTower)
       )
 
       setSelectFloor(select_floor || []);
@@ -1240,13 +1275,13 @@ const UserFormLayout = () => {
                     >
 
                       <MenuItem key={1} value={"1"}>
-                        Electricity
+                        Plumber
                       </MenuItem>
                       <MenuItem key={2} value={'2'}>
-                        House Keeping/Guard
+                        House keeping
                       </MenuItem>
                       <MenuItem key={3} value={"3"}>
-                        Internet
+                        Electrician
                       </MenuItem>
                     </CustomTextField>
                   )}
@@ -1428,13 +1463,42 @@ const UserFormLayout = () => {
 
                       const currentTowerId = watchApartmentData?.[index]?.tower_id;
                       const currentFloorId = watchApartmentData?.[index]?.floor_id;
+                      const currentApartmentId = watchApartmentData?.[index]?.apartment_id;
 
                       const floors =
-                        createData?.floor?.filter((f) => f.tower_id._id === currentTowerId) || [];
+                        createData?.floor?.filter(
+                          (f) => String(f.tower_id?._id ?? f.tower_id) === String(currentTowerId)
+                        ) || [];
 
                       const apartments = Array.isArray(createData?.apartment)
-                        ? createData.apartment.filter((a) => a.floor_id._id == currentFloorId)
+                        ? createData.apartment.filter(
+          (a) => String(a.floor_id?._id ?? a.floor_id) === String(currentFloorId)
+        )
                         : [];
+
+                      const isLocked = lockedApartmentIds.includes(String(currentApartmentId));
+
+                      // make sure the saved floor / apartment is always an option, otherwise the select shows blank
+                      const floorOptions = [...floors];
+
+                      if (currentFloorId && !floorOptions.some((f) => String(f._id) === String(currentFloorId))) {
+                        const savedFloor = createData?.floor?.find((f) => String(f._id) === String(currentFloorId));
+
+                        if (savedFloor) floorOptions.push(savedFloor);
+                      }
+
+                      const apartmentOptions = [...apartments];
+
+                      if (currentApartmentId && !apartmentOptions.some((x) => String(x._id) === String(currentApartmentId))) {
+                        const savedApt = createData?.apartment?.find((x) => String(x._id) === String(currentApartmentId));
+
+                        apartmentOptions.push(
+                          savedApt ?? {
+                            _id: currentApartmentId,
+                            apartment_no: apartmentLabels[String(currentApartmentId)] || currentApartmentId
+                          }
+                        );
+                      }
 
                       const selectedApartmentIds = (watchApartmentData || [])
                         .map((d) => d?.apartment_id)
@@ -1443,7 +1507,7 @@ const UserFormLayout = () => {
                       return (
                         <Grid container item size={{ xs: 12 }} spacing={2} key={item.id}>
                           {/* Tower Select */}
-                          <Grid item size={{ xs: 12, sm: 4 }}>
+                          <Grid item size={{ xs: 12, sm: 3 }}>
                             <Controller
                               name={`apartment_data.${index}.tower_id`}
                               control={control}
@@ -1460,6 +1524,7 @@ const UserFormLayout = () => {
                                     field.onChange(value);
                                     setValue(`apartment_data.${index}.floor_id`, "");
                                     setValue(`apartment_data.${index}.apartment_id`, "");
+                                    setValue(`apartment_data.${index}.assign_type`, "");
                                   }}
                                   error={!!errors?.apartment_data?.[index]?.tower_id}
                                   helperText={errors?.apartment_data?.[index]?.tower_id?.message}
@@ -1478,8 +1543,8 @@ const UserFormLayout = () => {
                           </Grid>
 
                           {/* Floor Select */}
-                          {floors.length > 0 && (
-                            <Grid item size={{ xs: 12, sm: 3 }}>
+                          {floorOptions.length > 0 && (
+                            <Grid item size={{ xs: 12, sm: 2 }}>
                               <Controller
                                 name={`apartment_data.${index}.floor_id`}
                                 control={control}
@@ -1495,11 +1560,12 @@ const UserFormLayout = () => {
 
                                       field.onChange(value);
                                       setValue(`apartment_data.${index}.apartment_id`, "");
+                                      setValue(`apartment_data.${index}.assign_type`, "");
                                     }}
                                     error={!!errors?.apartment_data?.[index]?.floor_id}
                                     helperText={errors?.apartment_data?.[index]?.floor_id?.message}
                                   >
-                                    {floors
+                                    {floorOptions
                                       .slice()
                                       .sort((a, b) => a.floor_name.localeCompare(b.floor_name))
                                       .map((floor) => (
@@ -1514,8 +1580,8 @@ const UserFormLayout = () => {
                           )}
 
                           {/* Apartment Select */}
-                          {apartments.length > 0 && (
-                            <Grid item size={{ xs: 12, sm: 3 }}>
+                          {apartmentOptions.length > 0 && (
+                            <Grid item size={{ xs: 12, sm: 2 }}>
                               <Controller
                                 name={`apartment_data.${index}.apartment_id`}
                                 control={control}
@@ -1532,20 +1598,23 @@ const UserFormLayout = () => {
                                       errors?.apartment_data?.[index]?.apartment_id?.message
                                     }
                                   >
-                                    {apartments
+                                    {apartmentOptions
                                       .slice()
                                       .map((apt) => {
                                         const isAlreadySelected =
                                           selectedApartmentIds.includes(apt._id) &&
                                           field.value !== apt._id;
 
-                                        //  Only disable if assigned to another user OR status = true (but not current user’s assignment)
+                                        // compare against the user being edited (not the logged-in user)
+                                        const assignedTo = apt.assigned_to?._id ?? apt.assigned_to;
+
                                         const isAssignedToOtherUser =
-                                          apt.assigned_to &&
-                                          apt.assigned_to.toString() !== user_id.toString();
+                                          !!assignedTo && String(assignedTo) !== String(id || '');
+
+                                        const isTakenWithoutOwner = apt.status === true && !assignedTo;
 
                                         const isUnavailable =
-                                          isAlreadySelected || isAssignedToOtherUser || apt.status === true;
+                                          isAlreadySelected || isAssignedToOtherUser || isTakenWithoutOwner;
 
                                         const isDisabled = isUnavailable && field.value !== apt._id;
 
@@ -1555,6 +1624,35 @@ const UserFormLayout = () => {
                                           </MenuItem>
                                         );
                                       })}
+                                  </CustomTextField>
+                                )}
+                              />
+                            </Grid>
+                          )}
+
+                          {/* Assign Type: shown once an apartment is selected */}
+                          {currentApartmentId && (
+                            <Grid item size={{ xs: 12, sm: 3 }}>
+                              <Controller
+                                name={`apartment_data.${index}.assign_type`}
+                                control={control}
+                                render={({ field }) => (
+                                  <CustomTextField
+                                    {...field}
+                                    select
+                                    fullWidth
+                                    label="Assign Type*"
+                                    disabled={isLocked && field.value === 'registered'}
+                                    value={field.value ?? ""}
+                                    onChange={(e) => field.onChange(e.target.value || "")}
+                                    error={!!errors?.apartment_data?.[index]?.assign_type}
+                                    helperText={
+                                      errors?.apartment_data?.[index]?.assign_type?.message ||
+                                      (isLocked ? 'Registered: remove this apartment and save to change it' : '')
+                                    }
+                                  >
+                                    <MenuItem value="alloted" disabled={isLocked}>Alloted</MenuItem>
+                                    <MenuItem value="registered">Registered</MenuItem>
                                   </CustomTextField>
                                 )}
                               />
@@ -1581,7 +1679,7 @@ const UserFormLayout = () => {
                     variant="outlined"
                     startIcon={<i className="tabler-plus" />}
                     onClick={() =>
-                      apartmentAppend({ tower_id: "", floor_id: "", apartment_id: "" })
+                      apartmentAppend({ tower_id: "", floor_id: "", apartment_id: "", assign_type: "" })
                     }
                   >
                     Add more
